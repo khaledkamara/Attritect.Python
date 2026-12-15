@@ -210,6 +210,38 @@ def _name(page: Any) -> str:
     return page.__name__ if isinstance(page, type) else str(page)
 
 
+def _table_name(model: type) -> str:
+    """"CourseModel" -> "Course": the table of a page with no entity class."""
+    name = model.__name__
+    for suffix in ("Model", "Page"):
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _derived_entity(model: type, settings: CrudPage, options: CrudEngineOptions) -> type:
+    """The stored class of a page with no entity: the model's attributes (markers dropped), plus the tenant column
+    (multi-tenancy on, the page not shared), the soft-delete flag (delete="soft") and the audit columns."""
+    hints: dict[str, Any] = {}
+    defaults: dict[str, Any] = {}
+    for name, hint in _hints(model).items():
+        hints[name] = _split(hint)[0]
+        if _has_default(model, name):
+            defaults[name] = getattr(model, name)
+    extra: dict[str, tuple[Any, Any]] = {}
+    if options.multi_tenancy and settings.tenancy != "shared":
+        extra[options.tenant_property] = (int | None, None)
+    if settings.delete == "soft" or (settings.delete == "auto" and options.default_delete_mode == "soft"):
+        extra[options.soft_delete_flag] = (bool, False)
+    for slot, column in options.audit_fields.items():
+        extra[column] = (datetime | None if slot.endswith("_at") else str | None, None)
+    for name, (hint, default) in extra.items():
+        if name not in hints:
+            hints[name] = hint
+            defaults[name] = default
+    return type(_table_name(model), (), {"__annotations__": hints, "__module__": model.__module__, **defaults})
+
+
 def build(model: type, options: CrudEngineOptions) -> PageMetadata:
     """Builds and checks the metadata of one page model. Cross-page checks are in PageRegistry.verify()."""
     if not isinstance(model, type):
@@ -218,9 +250,11 @@ def build(model: type, options: CrudEngineOptions) -> PageMetadata:
     if settings is None:
         raise PageDefinitionError("CRUD008", f"'{model.__name__}' isn't a @crud_page model.")
     entity = settings.entity
+    if entity is None:
+        entity = _derived_entity(model, settings, options)
     if not isinstance(entity, type):
-        raise PageDefinitionError("CRUD001", f"Page '{settings.id}' needs an entity class: "
-                                             f"@crud_page('{settings.id}', entity=Entity).")
+        raise PageDefinitionError("CRUD001", f"Page '{settings.id}': entity must be a class, or leave it out to "
+                                             "store the page model's own attributes.")
     _check_constructor(model, "Page model")
     _check_constructor(entity, "Entity")
     camel = options.json_names == "camel"
@@ -433,7 +467,7 @@ def build(model: type, options: CrudEngineOptions) -> PageMetadata:
         id=page_id,
         model=model,
         entity=entity,
-        table=settings.table or entity.__name__,
+        table=settings.table or (_table_name(model) if settings.entity is None else entity.__name__),
         title=settings.title or page_id,
         item_title=settings.item_title or settings.title or page_id,
         group=settings.group,

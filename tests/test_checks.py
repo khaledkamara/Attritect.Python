@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 @pytest.mark.parametrize("code, models", [
-    ("CRUD001", [F.NoEntity]),
+    ("CRUD001", [F.EntityNotAClass]),
     ("CRUD003", [F.UnmappedProperty]),
     ("CRUD004", [F.ContainsOnNumber]),
     ("CRUD005", [F.BadOperator]),

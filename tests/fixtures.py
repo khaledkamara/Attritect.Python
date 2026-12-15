@@ -106,8 +106,8 @@ class LookupToNothing:
     size: Annotated[int, Lookup(NotAPage), Field()] = 0
 
 
-@crud_page("e", entity=None)
-class NoEntity:
+@crud_page("e", entity="Thing")
+class EntityNotAClass:
     id: int = 0
 
 

@@ -166,8 +166,15 @@ class CrudAccess:
         self._fields[page.id] = access
         return access
 
+    def _rules(self, page: PageMetadata) -> list:
+        """Row rules registered for the entity class, or for the page model (pages with no entity class)."""
+        rules = list(self.row_rules.get(page.entity, []))
+        if page.model is not page.entity:
+            rules += self.row_rules.get(page.model, [])
+        return rules
+
     def has_row_rules(self, page: PageMetadata) -> bool:
-        return page.own_rows or bool(page.scope_by) or bool(self.row_rules.get(page.entity))
+        return page.own_rows or bool(page.scope_by) or bool(self._rules(page))
 
     def row_filter(self, page: PageMetadata) -> Predicate | None:
         if page.id in self._rows:
@@ -189,7 +196,7 @@ class CrudAccess:
                         if value is not None:
                             found.append(value)
                 parts.append(Predicate.in_(scope.property, found) if found else Predicate.false())
-            for rule in self.row_rules.get(page.entity, []):
+            for rule in self._rules(page):
                 custom = rule(RowRuleContext(page, self.user, self.tenant))
                 if custom is not None:
                     parts.append(custom)

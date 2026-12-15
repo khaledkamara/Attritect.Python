@@ -12,9 +12,10 @@ the filters (`Search()`), the writable fields (`Field()`) and the validation (`R
 and paging, get, create, update, delete, schema and lookups. On every operation it enforces permissions (deny by
 default), the tenant, lookups and validation, and answers 400 / 403 / 404 / 409 itself.
 
-The entity (what is stored) is a plain class with annotated class attributes and defaults. The page model maps to it
-**by attribute name**. With `SqliteStore(path)` the engine creates the SQLite tables from the entities: no
-migrations, no SQL, no ORM.
+The page model is also what is stored: the engine derives the table from it (table `Product` for `ProductModel`),
+adding the tenant and audit columns itself. Write a separate entity class (`entity=`) only when the table must hold
+columns the screen doesn't show. With `SqliteStore(path)` the engine creates the SQLite tables: no migrations, no
+SQL, no ORM.
 
 Attributes are snake_case in Python; JSON, filters, sorts and error keys are **camelCase** (`weight_kg` is
 `weightKg` on the wire). The engine converts both ways.
@@ -23,7 +24,7 @@ Attributes are snake_case in Python; JSON, filters, sorts and error keys are **c
 
 **Do**
 
-- One module per screen in `app/` holding its entity class, its `@crud_page` model and its events class.
+- One module per screen in `app/` holding its `@crud_page` model and its events class. No entity class.
 - Annotate every attribute and give it a default: `name: str = ""`, `limit: int | None = None`.
   Types: `str`, `int`, `float`, `bool`, `datetime`, or an `Enum`; `| None` for optional.
 - Use an `Enum` with string values for a fixed set (`class Access(Enum): FREE = "Free"; PAID = "Paid"`). The API takes
@@ -67,21 +68,11 @@ class State(Enum):
     LISTED = "Listed"
 
 
-class Product:                              # what is stored (table "Product")
-    id: int = 0
-    tenant_id: int | None = None            # has tenant_id => a tenant page (multi_tenancy=True in engine())
-    name: str = ""
-    brand_id: int = 0
-    kind: Kind = Kind.PHYSICAL
-    weight_kg: float | None = None
-    state: State = State.DRAFT
-    reorder_level: int = 5                  # the default is the value for new rows
-
-
-@crud_page("products", entity=Product, title="Products", default_sort="name")
-class ProductModel:                         # what the screen is
+# The screen and the stored row (table "Product", plus tenant_id and the audit columns). No entity class needed.
+@crud_page("products", title="Products", default_sort="name")
+class ProductModel:
     id: int = 0                             # the key: "id", or mark one attribute Key()
-    tenant_id: int | None = None            # in responses; set by the engine; never Field()
+    tenant_id: int | None = None            # optional: shows the tenant in responses; set by the engine; never Field()
     name: Annotated[str, Grid(sortable=True), Search("contains"), Field(), Required(), SafeText(200), Unique()] = ""
     brand_id: Annotated[int, Grid(), Search(), Field(label="Brand"), Required(), Lookup(BrandModel)] = 0
     kind: Annotated[Kind, Grid(), Search(), Field()] = Kind.PHYSICAL
@@ -90,12 +81,12 @@ class ProductModel:                         # what the screen is
                          RequiredWhen("kind", "Physical"), EmptyWhen("kind", "Digital")] = None
     # every new product starts as Draft, whatever the request says; editable on update
     state: Annotated[State, Grid(), Search(), Field(), SetOnCreate(State.DRAFT)] = State.DRAFT
-    reorder_level: Annotated[int, Grid(), Field(), Range(0, 10000)] = 5
+    reorder_level: Annotated[int, Grid(), Field(), Range(0, 10000)] = 5   # the default is the value for new rows
 ```
 
 | Marker | Meaning |
 |---|---|
-| `@crud_page(id, entity=, title=, default_sort=, tenancy=)` | A page at `/api/crud/{id}`. `tenancy`: `"auto"` (tenant when the entity has `tenant_id`), `"tenant"`, `"shared"`, `"sharedWithTenantRows"` |
+| `@crud_page(id, title=, default_sort=, tenancy=, delete=, entity=, table=)` | A page at `/api/crud/{id}`. `tenancy`: `"auto"` (tenant rows when `multi_tenancy=True`), `"tenant"`, `"shared"`, `"sharedWithTenantRows"`. `delete="soft"` keeps deleted rows. `entity=` only for a stored class that differs from the model |
 | `Grid(sortable=True)` | Returned in lists; `sortable` allows `sort=field:asc` |
 | `Search(op)` | Allows `f.{field}=value`. `"contains"`, `"startsWith"` (text), `"eq"` (the default), `"between"` (`f.x.from`, `f.x.to`), `"in"` |
 | `Field(label=)` | Writable on create and update |
@@ -145,7 +136,7 @@ class ReviewEvents(CrudPageEvents):
         e.model.state = ReviewState.OPEN if digital else ReviewState.PENDING
 
 
-@crud_page("reviews", entity=Review, title="Reviews")
+@crud_page("reviews", title="Reviews")
 class ReviewModel:
     id: int = 0
     tenant_id: int | None = None
@@ -162,7 +153,7 @@ class ReviewModel:
   `e.cancel(reason)` stops the operation: 403 on reads, 409 on writes.
 - `e.model` is the page model after the request's `Field()` values were applied, with real types (enum members,
   `datetime`). Changes to it in `on_creating` / `on_updating` are saved. `Updating` also has `e.original`.
-- `self.store` reads tables by **entity class name** (`"Review"`) and entity attribute names (snake_case); rows are
+- `self.store` reads tables by **model name without "Model"** (`"Review"`) and attribute names (snake_case); rows are
   dicts with typed values (enum members, `datetime`). It does **not** filter by tenant: start from an id the engine
   has already checked (`e.id`, a `Lookup` value in `on_creating` / `on_updating`).
   `find(table, where, order_by=None, skip=0, take=None)`, `count(table, where)`.
@@ -230,7 +221,7 @@ Service methods (`session.page("id")` or `session.page(Model)`): `list({"filters
 
 | Code | Usual fix |
 |---|---|
-| CRUD001 | Add `entity=X` to `@crud_page` |
+| CRUD001 | `entity=` must be a class; or leave it out |
 | CRUD002 | Give the model one key: `id`, or one `Key()` |
 | CRUD003 | The attribute isn't on the entity: fix the name |
 | CRUD004 | `contains` / `startsWith` work on text only: use `eq`, `between` or `in` |

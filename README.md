@@ -69,6 +69,21 @@ email: Annotated[str, Field(), Unique(within="course_id", when=("state", "Pendin
 Each takes `message=`. A marker that names a missing property or a value its type can't hold fails at startup
 (CRUD025, CRUD026).
 
+## Pages with no entity class
+
+`entity=` is optional. Leave it out and the engine stores the page model's own attributes (markers dropped) in a table
+named after the model without "Model" (`CourseModel` -> `Course`, or `table=`), adding the tenant column when
+multi-tenancy is on and the page isn't shared, the soft-delete flag when `delete="soft"`, and the audit columns. Row
+rules can then be registered on the model class. Write an entity class when the table holds columns the screen
+doesn't show. New in the ports.
+
+```python
+@crud_page("courses")                    # table "Course": id, title, tenant_id, created_at, created_by, ...
+class CourseModel:
+    id: int = 0
+    title: Annotated[str, Grid(), Field(), Required()] = ""
+```
+
 ## Run it
 
 Needs Python 3.11 or later (tested on 3.11 and 3.13). No runtime dependencies: the engine, the SQLite store and the
@@ -77,7 +92,7 @@ HTTP server use only the standard library. pytest is the only test dependency.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[test]"
-pytest                                      # 83 tests; the engine tests run twice, on InMemoryStore and on SQLite
+pytest                                      # 93 tests; the engine tests run twice, on InMemoryStore and on SQLite
 attritect-check examples.pools.app:engine   # the startup checks on the sample pages, as a CI step
 python -m examples.pools.app                # the sample API on http://localhost:3000/api/crud/pools
 ```
@@ -163,7 +178,7 @@ src/attritect/http.py         the HTTP API: handle(), wsgi_app(), serve()
 src/attritect/check.py        attritect-check, the startup checks as a CI step
 ai/                           the AI kit for coding assistants
 examples/pools/               the City and Pool sample screens and server
-tests/                        83 pytest tests
+tests/                        93 pytest tests
 ```
 
 MIT, like Attritect.

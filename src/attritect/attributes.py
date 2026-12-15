@@ -241,7 +241,7 @@ class CrudPage:
 def crud_page(
     id: str,
     *,
-    entity: Any,
+    entity: Any = None,
     table: str | None = None,
     title: str | None = None,
     item_title: str | None = None,
@@ -258,7 +258,9 @@ def crud_page(
 ) -> Callable[[T], T]:
     """Marks a class as a page model. C#: [CrudPage("pools", Entity = typeof(Pool))].
 
-    ``entity``: the stored class (CRUD001). ``table``: defaults to the entity's class name.
+    ``entity``: the stored class. Leave it out to store the model's own attributes, plus the tenant column, the
+    soft-delete flag (delete="soft") and the audit columns. ``table``: defaults to the entity's class name, or to the
+    model's name without "Model" when there is no entity ("CourseModel" -> "Course").
     ``default_sort``: "name" or "name desc, id"; defaults to the key.
     ``tenancy``: "auto", "tenant", "shared" or "sharedWithTenantRows".
     ``delete``: "auto" (soft when the entity has the flag), "hard" or "soft".
