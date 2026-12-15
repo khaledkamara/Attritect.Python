@@ -90,7 +90,7 @@ class ProductModel:
 | `Grid(sortable=True)` | Returned in lists; `sortable` allows `sort=field:asc` |
 | `Search(op)` | Allows `f.{field}=value`. `"contains"`, `"startsWith"` (text), `"eq"` (the default), `"between"` (`f.x.from`, `f.x.to`), `"in"` |
 | `Field(label=)` | Writable on create and update |
-| `Required()`, `MaxLength(n)`, `MinLength(n)`, `Range(min, max)`, `Pattern(r"regex", "message")`, `Email()` | Validation; all errors come back together as one 400 keyed by field. Each takes an optional `message=` |
+| `Required()`, `MaxLength(n)`, `MinLength(n)`, `Range(min, max)`, `Pattern(r"regex", "message")`, `Email()` | Validation; all errors, wrong-type values included, come back together as one 400 keyed by field. Each takes an optional `message=` |
 | `SafeText(n)` | Max length n and no `<` or `>`, for free text |
 | `Unique()` | Unique within the tenant (`Unique(per_tenant=False)`: across all tenants) |
 | `Unique(within="course_id", when=("status", "Pending", "Active"), message=)` | Unique per value of another property, counting and checking only rows whose `status` is one of the values (one open enrollment per email per course) |

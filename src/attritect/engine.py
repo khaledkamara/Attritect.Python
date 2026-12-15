@@ -284,7 +284,7 @@ class CrudService:
     def validate(self, input: dict[str, Any] | Any, id: Any = None) -> None:
         """Runs the save-time validation without saving (C#: ValidateAsync). Raises CrudValidationError."""
         self._ensure_can_write()
-        model = self._read_input(self._as_dict(input))
+        model, input_errors = self._read_input(self._as_dict(input))
         key = None if id is None else self._parse_key(id)
         if key is None:
             self._clear_read_only(model)
@@ -293,7 +293,7 @@ class CrudService:
             entity = self._find_for_update(key, "active")
             if entity is not None:
                 self._keep_read_only(model, entity)
-        self._validate(model, key)
+        self._validate(model, key, input_errors)
 
     def schema(self) -> dict[str, Any]:
         """The JSON page schema any UI can render (C#: GET /api/crud/{page}/schema)."""
@@ -476,8 +476,9 @@ class CrudService:
     def _new_model(self) -> Any:
         return self.page.model()
 
-    def _read_input(self, input: dict[str, Any]) -> Any:
-        """Builds a model from request JSON: known properties only, names matched ignoring case, values checked."""
+    def _read_input(self, input: dict[str, Any]) -> tuple[Any, dict[str, list[str]]]:
+        """Builds a model from request JSON: known properties only, names matched ignoring case. Values of the wrong
+        type are left at their default and come back as errors, for _validate to report with the rest."""
         model = self._new_model()
         errors: dict[str, list[str]] = {}
         for raw_name, raw in input.items():
@@ -489,9 +490,7 @@ class CrudService:
                 errors.setdefault(p.json_name, []).append(error)
             else:
                 setattr(model, p.name, value)
-        if errors:
-            raise CrudValidationError(errors)
-        return model
+        return model, errors
 
     @staticmethod
     def _set(model: Any, p: PropertyMetadata, value: Any) -> None:
@@ -586,25 +585,33 @@ class CrudService:
         )
         return self._store.count(self.page.table, where) > 0
 
-    def _validate(self, model: Any, existing_key: Any) -> None:
-        """Rules, unique values, lookups and the Validating event; all errors in one 400 (C#: ValidateCoreAsync)."""
-        errors: dict[str, list[str]] = {}
+    def _validate(self, model: Any, existing_key: Any, input_errors: dict[str, list[str]] | None = None) -> None:
+        """Values of the wrong type, rules, unique values, lookups and the Validating event; all errors in one 400
+        (C#: ValidateCoreAsync). A field with a wrong-type value gets only that error, and a rule that reads it is
+        skipped; the Validating event runs only once every value has its type."""
+        errors: dict[str, list[str]] = {k: list(v) for k, v in (input_errors or {}).items()}
+        bad = {p.name for p in self.page.properties if p.json_name in errors}
         values = {p.name: getattr(model, p.name) for p in self.page.properties}
         fields = [p for p in self.page.properties if p.field is not None]
         for p in fields:
+            if p.name in bad:
+                continue
             for message in validation.validate(p, values[p.name]):
                 errors.setdefault(p.json_name, []).append(message)
-            for message in self._conditions(p, values):
+            for message in self._conditions(p, values, bad):
                 errors.setdefault(p.json_name, []).append(message)
         for p in fields:
             if p.json_name in errors:
                 continue
             value = values[p.name]
-            if p.unique is not None and self._exists_with_value(p, values, existing_key):
+            if p.unique is not None and not self._reads_bad(p, bad) and \
+                    self._exists_with_value(p, values, existing_key):
                 errors.setdefault(p.json_name, []).append(
                     p.unique.message or f"{p.label} '{V.scalar(value)}' is already used.")
             if p.lookup is not None and value is not None and not self.session.page(p.lookup.page).is_visible(value):
                 errors.setdefault(p.json_name, []).append(f"{p.label}: '{V.scalar(value)}' isn't a valid choice.")
+        if bad:
+            raise CrudValidationError(errors)
         e = Validating(self.page.id, existing_key, model)
         self._publish("on_validating", e)
         for field, messages in self._error_keys(e.errors).items():
@@ -612,13 +619,18 @@ class CrudService:
         if errors:
             raise CrudValidationError(errors)
 
-    def _conditions(self, p: PropertyMetadata, values: dict[str, Any]) -> list[str]:
-        """RequiredWhen / EmptyWhen messages."""
+    def _reads_bad(self, p: PropertyMetadata, bad: set[str]) -> bool:
+        """Whether p's Unique rule reads a field whose value had the wrong type."""
+        within = self.page.find(p.unique.within) if p.unique and p.unique.within else None
+        return (within is not None and within.name in bad) or (p.unique_when is not None and p.unique_when[0] in bad)
+
+    def _conditions(self, p: PropertyMetadata, values: dict[str, Any], bad: set[str] = frozenset()) -> list[str]:
+        """RequiredWhen / EmptyWhen messages; a rule on a field with a wrong-type value is skipped."""
         errors = []
         value = values.get(p.name)
         empty = value is None or (isinstance(value, str) and value.strip() == "")
         for rule, other_name, expected in p.conditions:
-            if not _one_of(values.get(other_name), expected):
+            if other_name in bad or not _one_of(values.get(other_name), expected):
                 continue
             other = self.page.find(other_name)
             shown = " or ".join(str(V.scalar(v)) for v in expected)
@@ -744,10 +756,10 @@ class CrudService:
 
     def _create(self, input: dict[str, Any]) -> Any:
         self._ensure_can_write()
-        model = self._read_input(input)
+        model, input_errors = self._read_input(input)
         self._clear_read_only(model)
         self._set_on_create(model)
-        self._validate(model, None)
+        self._validate(model, None, input_errors)
         creating = Creating(self.page.id, None, model)
         self._publish("on_creating", creating)
         self._throw_if_stopped(creating)
@@ -766,9 +778,9 @@ class CrudService:
         entity = self._find_for_update(key, "active")
         if entity is None:
             raise self._not_found(id)
-        model = self._read_input(input)
+        model, input_errors = self._read_input(input)
         self._keep_read_only(model, entity)
-        self._validate(model, key)
+        self._validate(model, key, input_errors)
         updating = Updating(self.page.id, key, model, self._to_model(entity))
         self._publish("on_updating", updating)
         self._throw_if_stopped(updating)

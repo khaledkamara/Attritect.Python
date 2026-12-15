@@ -92,7 +92,7 @@ HTTP server use only the standard library. pytest is the only test dependency.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[test]"
-pytest                                      # 93 tests; the engine tests run twice, on InMemoryStore and on SQLite
+pytest                                      # 105 tests; the engine tests run twice, on InMemoryStore and on SQLite
 attritect-check examples.pools.app:engine   # the startup checks on the sample pages, as a CI step
 python -m examples.pools.app                # the sample API on http://localhost:3000/api/crud/pools
 ```
@@ -139,6 +139,9 @@ that returns one) and run it in CI.
 - **Every property needs a type and a default.** An entity or model attribute with an unsupported type, or a model
   type that differs from the entity's, fails with CRUD020; one without a default fails with CRUD024. Both are new in
   this port. Entities and models are plain classes (dataclasses work too) whose constructor takes no arguments.
+- **Wrong-type values join the other errors.** A value of the wrong type (`null` for a required number, text for a
+  date) comes back in the same 400 as the rule errors of the other fields. The rules that read that field and the
+  `on_validating` event wait until every value has its type.
 - **Synchronous.** The engine has no async calls. Call it from a thread pool in an async framework.
 - **Permissions are checked in the service by default.** In C# the HTTP controllers check them and the service
   check is opt-in (`EnforcePermissionsInService`). Here `enforce_permissions_in_service` defaults to True.
@@ -178,7 +181,7 @@ src/attritect/http.py         the HTTP API: handle(), wsgi_app(), serve()
 src/attritect/check.py        attritect-check, the startup checks as a CI step
 ai/                           the AI kit for coding assistants
 examples/pools/               the City and Pool sample screens and server
-tests/                        93 pytest tests
+tests/                        105 pytest tests
 ```
 
 MIT, like Attritect.
