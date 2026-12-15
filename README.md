@@ -117,6 +117,15 @@ that returns one) and run it in CI.
   localization and Arabic digits, `CrudUnitOfWork` transactions, per-tenant databases and the Permissions package
   (roles stored in the database).
 
+## AI kit
+
+`ai/kit/AGENTS.md` (and `CLAUDE.md`, which imports it) teaches an AI coding assistant to write pages, events and
+tests the Attritect way without reading the engine first. Copy both to your project's root; see `ai/README.md`.
+
+In a benchmark (an online academy API with five pages, tenants and business rules, built three times each from the
+same prompt), the assistant with Attritect.Python and this kit wrote 184 lines of app code against 583 in plain Python,
+in 1.8 minutes against 4.3, and passed all 32 black-box API checks every time.
+
 ## Layout
 
 ```
@@ -131,6 +140,7 @@ src/attritect/events.py       page events and behaviors
 src/attritect/schema.py       the JSON page schema
 src/attritect/http.py         the HTTP API: handle(), wsgi_app(), serve()
 src/attritect/check.py        attritect-check, the startup checks as a CI step
+ai/                           the AI kit for coding assistants
 examples/pools/               the City and Pool sample screens and server
 tests/                        64 pytest tests
 ```
