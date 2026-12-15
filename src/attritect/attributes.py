@@ -86,10 +86,14 @@ class Lookup:
 
 @dataclass(frozen=True)
 class Unique:
-    """Unique within the page's table, per tenant by default; ``within`` names a property that scopes it. C#: [Unique]."""
+    """Unique within the page's table, per tenant by default. ``within`` names a property that scopes it (unique per
+    course). ``when`` is a property and its values, ("status", "Pending", "Active"): the rule applies only while the row
+    has one of them, and only rows that have one count. C#: [Unique]."""
 
     per_tenant: bool = True
     within: str | None = None
+    when: tuple[Any, ...] = ()
+    message: str | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +160,42 @@ class Email(Rule):
     """A valid email address; empty values are left to Required. C#: [EmailAddress]."""
 
     message: str | None = None
+
+
+@dataclass(frozen=True, init=False)
+class RequiredWhen(Rule):
+    """Required while another property has one of the values: RequiredWhen("access", "Paid")."""
+
+    field: str
+    values: tuple[Any, ...]
+    message: str | None = None
+
+    def __init__(self, field: str, *values: Any, message: str | None = None) -> None:
+        object.__setattr__(self, "field", field)
+        object.__setattr__(self, "values", values)
+        object.__setattr__(self, "message", message)
+
+
+@dataclass(frozen=True, init=False)
+class EmptyWhen(Rule):
+    """Must be empty (None or blank) while another property has one of the values: EmptyWhen("access", "Free")."""
+
+    field: str
+    values: tuple[Any, ...]
+    message: str | None = None
+
+    def __init__(self, field: str, *values: Any, message: str | None = None) -> None:
+        object.__setattr__(self, "field", field)
+        object.__setattr__(self, "values", values)
+        object.__setattr__(self, "message", message)
+
+
+@dataclass(frozen=True)
+class SetOnCreate:
+    """The value every new row gets, whatever the request sends: SetOnCreate(Status.DRAFT). With Field() the
+    property is still editable on update; without it the property is server-set."""
+
+    value: Any
 
 
 @dataclass(frozen=True)

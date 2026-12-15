@@ -2,8 +2,8 @@
 tenant isolation, row rules, validation and a page schema. A port of the C# library."""
 
 from .attributes import (
-    Email, Field, Filter, Grid, Key, Lookup, MaxLength, MinLength, Pattern, Range, Required, Restricted, RowAction,
-    Rule, SafeText, ScopeBy, Search, ServerSet, Unique, crud_page,
+    EmptyWhen, Email, Field, Filter, Grid, Key, Lookup, MaxLength, MinLength, Pattern, Range, Required, RequiredWhen, Restricted,
+    RowAction, Rule, SafeText, ScopeBy, Search, ServerSet, SetOnCreate, Unique, crud_page,
 )
 from .engine import CrudEngine, CrudService, CrudSession
 from .errors import (
@@ -28,10 +28,10 @@ __all__ = [
     "AllowAllPermissionProvider", "BeforePageEvent", "ClaimsPermissionProvider", "Created", "Creating",
     "CrudBehavior", "CrudConflictError", "CrudEngine", "CrudEngineOptions", "CrudError", "CrudForbiddenError",
     "CrudNotFoundError", "CrudPageEvents", "CrudService", "CrudSession", "CrudStore", "CrudUser",
-    "CrudValidationError", "Deleted", "Deleting", "Email", "Field", "Filter", "Grid", "InMemoryStore", "Key",
+    "CrudValidationError", "Deleted", "Deleting", "Email", "EmptyWhen", "Field", "Filter", "Grid", "InMemoryStore", "Key",
     "Listed", "Listing", "Lookup", "MaxLength", "MinLength", "Operation", "PageDefinitionError", "PageEvent",
     "PageMetadata", "PageQuery", "PagedResult", "Pattern", "Predicate", "PermissionProvider", "PropertyMetadata",
-    "Purged", "Purging", "Range", "Required", "Restored", "Restoring", "Restricted", "RowAction", "RowRuleContext",
-    "Rule", "SafeText", "ScopeBy", "Search", "ServerSet", "Sort", "SqliteStore", "TenantContext", "Unique",
+    "Purged", "Purging", "Range", "Required", "RequiredWhen", "Restored", "Restoring", "Restricted", "RowAction", "RowRuleContext",
+    "Rule", "SafeText", "ScopeBy", "Search", "ServerSet", "SetOnCreate", "Sort", "SqliteStore", "TenantContext", "Unique",
     "Updated", "Updating", "Validating", "Viewed", "Viewing", "crud_page", "normalize_arabic",
 ]

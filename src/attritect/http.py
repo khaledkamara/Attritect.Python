@@ -112,8 +112,9 @@ def handle(session: CrudSession, method: str, path: str, query: dict[str, str] |
         return problem(error)
 
 
-def user_from_headers(environ: Environ) -> CrudUser:
-    """The development sign-in the samples use: X-User, X-Roles, X-Permissions and X-Tenants headers.
+def user_from_headers(environ: Environ, trust_roles: bool = False) -> CrudUser:
+    """The development sign-in the samples use: X-User, X-Permissions and X-Tenants headers (and X-Roles when
+    ``trust_roles`` is True; the "host" role can enter any tenant, so it's off by default).
     DEMO ONLY: anyone can send these headers. Replace it with real authentication."""
     user_id = environ.get("HTTP_X_USER", "").strip()
     if not user_id:
@@ -122,7 +123,7 @@ def user_from_headers(environ: Environ) -> CrudUser:
     def items(name: str) -> list[str]:
         return [s.strip() for s in environ.get(name, "").split(",") if s.strip()]
 
-    return CrudUser(user_id, tuple(items("HTTP_X_ROLES")),
+    return CrudUser(user_id, tuple(items("HTTP_X_ROLES")) if trust_roles else (),
                     {"permission": items("HTTP_X_PERMISSIONS"), "tenant": items("HTTP_X_TENANTS")})
 
 

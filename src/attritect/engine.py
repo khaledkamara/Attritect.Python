@@ -20,6 +20,7 @@ from typing import Any, Callable
 from . import schema as S
 from . import validation
 from . import values as V
+from .attributes import EmptyWhen, RequiredWhen
 from .errors import CrudConflictError, CrudForbiddenError, CrudNotFoundError, CrudValidationError
 from .events import (
     BeforePageEvent, Created, Creating, CrudPageEvents, Deleted, Deleting, Listed, Listing, Operation, PageEvent,
@@ -153,6 +154,10 @@ class CrudSession:
         return self._services[meta.id]
 
 
+def _one_of(value: Any, expected: tuple[Any, ...]) -> bool:
+    return any(V.same(V.scalar(value), V.scalar(v)) for v in expected)
+
+
 def _parse_input(p: PropertyMetadata, raw: Any) -> tuple[Any, str | None]:
     """The value of one JSON member, or an error message."""
     label = p.label
@@ -283,6 +288,7 @@ class CrudService:
         key = None if id is None else self._parse_key(id)
         if key is None:
             self._clear_read_only(model)
+            self._set_on_create(model)
         else:
             entity = self._find_for_update(key, "active")
             if entity is not None:
@@ -567,10 +573,14 @@ class CrudService:
             return False
         unique = p.unique
         within = self.page.find(unique.within) if unique and unique.within else None
+        when = p.unique_when
+        if when is not None and when[0] in values and not _one_of(values[when[0]], when[1]):
+            return False  # the rule doesn't apply to this row (e.g. a Rejected enrollment)
         where = Predicate.and_(
             self._row_state("active"),
             Predicate.compare(p.name, "eq", value, p.kind == "string" and self._options.case_insensitive_text),
             Predicate.eq(within.name, values.get(within.name)) if within is not None else None,
+            Predicate.in_(when[0], list(when[1])) if when is not None else None,
             None if unique is not None and not unique.per_tenant else self._tenant_scope(False),
             None if exclude_key is None else Predicate.compare(self.page.key.name, "ne", exclude_key),
         )
@@ -584,12 +594,15 @@ class CrudService:
         for p in fields:
             for message in validation.validate(p, values[p.name]):
                 errors.setdefault(p.json_name, []).append(message)
+            for message in self._conditions(p, values):
+                errors.setdefault(p.json_name, []).append(message)
         for p in fields:
             if p.json_name in errors:
                 continue
             value = values[p.name]
             if p.unique is not None and self._exists_with_value(p, values, existing_key):
-                errors.setdefault(p.json_name, []).append(f"{p.label} '{V.scalar(value)}' is already used.")
+                errors.setdefault(p.json_name, []).append(
+                    p.unique.message or f"{p.label} '{V.scalar(value)}' is already used.")
             if p.lookup is not None and value is not None and not self.session.page(p.lookup.page).is_visible(value):
                 errors.setdefault(p.json_name, []).append(f"{p.label}: '{V.scalar(value)}' isn't a valid choice.")
         e = Validating(self.page.id, existing_key, model)
@@ -598,6 +611,28 @@ class CrudService:
             errors.setdefault(field, []).extend(messages)
         if errors:
             raise CrudValidationError(errors)
+
+    def _conditions(self, p: PropertyMetadata, values: dict[str, Any]) -> list[str]:
+        """RequiredWhen / EmptyWhen messages."""
+        errors = []
+        value = values.get(p.name)
+        empty = value is None or (isinstance(value, str) and value.strip() == "")
+        for rule, other_name, expected in p.conditions:
+            if not _one_of(values.get(other_name), expected):
+                continue
+            other = self.page.find(other_name)
+            shown = " or ".join(str(V.scalar(v)) for v in expected)
+            other_label = other.label if other is not None else other_name
+            if isinstance(rule, RequiredWhen) and empty:
+                errors.append(rule.message or f"{p.label} is required when {other_label} is {shown}.")
+            elif isinstance(rule, EmptyWhen) and not empty:
+                errors.append(rule.message or f"{p.label} must be empty when {other_label} is {shown}.")
+        return errors
+
+    def _set_on_create(self, model: Any) -> None:
+        for p in self.page.properties:
+            if p.set_on_create:
+                setattr(model, p.name, p.set_on_create[0])
 
     # ------------------------------------------------------------ core steps
 
@@ -711,6 +746,7 @@ class CrudService:
         self._ensure_can_write()
         model = self._read_input(input)
         self._clear_read_only(model)
+        self._set_on_create(model)
         self._validate(model, None)
         creating = Creating(self.page.id, None, model)
         self._publish("on_creating", creating)

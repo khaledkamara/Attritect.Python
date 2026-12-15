@@ -8,15 +8,15 @@ import inspect
 import re
 import types
 import typing
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime
 from enum import Enum
 from typing import Any, Union
 
 from . import values as V
 from .attributes import (
-    SEARCH_OPS, CrudPage, Field, Filter, Grid, Key, Lookup, Restricted, RowAction, Rule, ScopeBy, Search, ServerSet,
-    Unique,
+    SEARCH_OPS, CrudPage, EmptyWhen, Field, Filter, Grid, Key, Lookup, RequiredWhen, Restricted, RowAction, Rule,
+    ScopeBy, Search, ServerSet, SetOnCreate, Unique,
 )
 from .errors import PageDefinitionError
 from .options import CrudEngineOptions
@@ -55,6 +55,12 @@ class PropertyMetadata:
     rules: list[Rule]
     default: Any
     index: int
+    # (rule, the other property's name, its typed values) for RequiredWhen / EmptyWhen
+    conditions: list[tuple[Rule, str, tuple[Any, ...]]] = dataclass_field(default_factory=list)
+    # Unique(when=...): (the other property's name, its typed values)
+    unique_when: tuple[str, tuple[Any, ...]] | None = None
+    # SetOnCreate: (typed value,) or () when the property has none
+    set_on_create: tuple[Any, ...] = ()
 
     @property
     def is_text(self) -> bool:
@@ -274,8 +280,12 @@ def build(model: type, options: CrudEngineOptions) -> PageMetadata:
             if is_key:
                 raise PageDefinitionError("CRUD016", f"Property '{name}': the key can't be restricted.")
         rules = [m() if isinstance(m, type) else m for m in marks
-                 if isinstance(m, Rule) or (isinstance(m, type) and issubclass(m, Rule))]
+                 if (isinstance(m, Rule) or (isinstance(m, type) and issubclass(m, Rule)))
+                 and not isinstance(m, (RequiredWhen, EmptyWhen))]
         unique = one(Unique)
+        set_on_create = one(SetOnCreate)
+        if set_on_create is not None and field is None:
+            server_set = True
         properties.append(PropertyMetadata(
             name=name,
             json_name=V.camel(name) if camel else name,
@@ -295,12 +305,56 @@ def build(model: type, options: CrudEngineOptions) -> PageMetadata:
             rules=rules,
             default=getattr(model, name),
             index=index,
+            conditions=[m for m in marks if isinstance(m, (RequiredWhen, EmptyWhen))],  # resolved below
+            set_on_create=() if set_on_create is None else (set_on_create.value,),
         ))
 
     by_name = {V.norm(p.name): p for p in properties}
 
     def find(name: str) -> PropertyMetadata | None:
         return by_name.get(V.norm(name))
+
+    def typed(target: PropertyMetadata, value: Any, where: str, code: str) -> Any:
+        """A marker's value as the target property's type (an enum member for an enum)."""
+        if target.kind == "enum":
+            member = V.enum_from(target.enum, value)
+            if member is None:
+                raise PageDefinitionError(code, f"{where}: '{V.scalar(value)}' isn't one of {target.name}'s values.")
+            return member
+        if isinstance(value, str) and target.kind not in ("string", "date"):
+            parsed = V.from_text(value, target.kind, target.enum)
+            if parsed is None:
+                raise PageDefinitionError(code, f"{where}: '{value}' isn't a {target.kind}.")
+            return parsed
+        return value
+
+    def other(name: str, where: str) -> PropertyMetadata:
+        target = find(name)
+        if target is None:
+            raise PageDefinitionError("CRUD025", f"{where} names '{name}', which isn't a property of "
+                                                 f"'{model.__name__}'.")
+        return target
+
+    for p in properties:
+        resolved = []
+        for rule in p.conditions:
+            where = f"Property '{p.name}': {type(rule).__name__}"
+            target = other(rule.field, where)  # type: ignore[attr-defined]
+            if not rule.values:  # type: ignore[attr-defined]
+                raise PageDefinitionError("CRUD025", f"{where} needs at least one value.")
+            resolved.append((rule, target.name, tuple(typed(target, v, where, "CRUD025")
+                                                      for v in rule.values)))  # type: ignore[attr-defined]
+        p.conditions = resolved  # type: ignore[assignment]
+        if p.unique is not None and p.unique.when:
+            where = f"Property '{p.name}': Unique(when=...)"
+            if len(p.unique.when) < 2:
+                raise PageDefinitionError("CRUD025", f"{where} needs a property and at least one value.")
+            target = other(str(p.unique.when[0]), where)
+            p.unique_when = (target.name, tuple(typed(target, v, where, "CRUD025") for v in p.unique.when[1:]))
+        if p.unique is not None and p.unique.within:
+            other(p.unique.within, f"Property '{p.name}': Unique(within=...)")
+        if p.set_on_create:
+            p.set_on_create = (typed(p, p.set_on_create[0], f"Property '{p.name}': SetOnCreate", "CRUD026"),)
 
     marked = [p for p in properties if p.is_key]
     if len(marked) > 1:

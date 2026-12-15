@@ -51,7 +51,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated
 
-from attritect import Field, Grid, Lookup, Range, Required, SafeText, Search, Unique, crud_page
+from attritect import (EmptyWhen, Field, Grid, Lookup, Range, Required, RequiredWhen, SafeText, Search,
+                       SetOnCreate, Unique, crud_page)
 
 from .brands import BrandModel
 
@@ -84,8 +85,11 @@ class ProductModel:                         # what the screen is
     name: Annotated[str, Grid(sortable=True), Search("contains"), Field(), Required(), SafeText(200), Unique()] = ""
     brand_id: Annotated[int, Grid(), Search(), Field(label="Brand"), Required(), Lookup(BrandModel)] = 0
     kind: Annotated[Kind, Grid(), Search(), Field()] = Kind.PHYSICAL
-    weight_kg: Annotated[float | None, Grid(), Field(), Range(0.01, 1000)] = None   # optional: rules skip None
-    state: Annotated[State, Grid(), Search(), Field()] = State.DRAFT
+    # required for a physical product, not allowed for a digital one (400 on weightKg either way)
+    weight_kg: Annotated[float | None, Grid(), Field(), Range(0.01, 1000),
+                         RequiredWhen("kind", "Physical"), EmptyWhen("kind", "Digital")] = None
+    # every new product starts as Draft, whatever the request says; editable on update
+    state: Annotated[State, Grid(), Search(), Field(), SetOnCreate(State.DRAFT)] = State.DRAFT
     reorder_level: Annotated[int, Grid(), Field(), Range(0, 10000)] = 5
 ```
 
@@ -98,6 +102,9 @@ class ProductModel:                         # what the screen is
 | `Required()`, `MaxLength(n)`, `MinLength(n)`, `Range(min, max)`, `Pattern(r"regex", "message")`, `Email()` | Validation; all errors come back together as one 400 keyed by field. Each takes an optional `message=` |
 | `SafeText(n)` | Max length n and no `<` or `>`, for free text |
 | `Unique()` | Unique within the tenant (`Unique(per_tenant=False)`: across all tenants) |
+| `Unique(within="course_id", when=("status", "Pending", "Active"), message=)` | Unique per value of another property, counting and checking only rows whose `status` is one of the values (one open enrollment per email per course) |
+| `RequiredWhen("access", "Paid")`, `EmptyWhen("access", "Free")` | Required, or must be empty, while another property has one of the values. Prefer them to an event |
+| `SetOnCreate(value)` | New rows get the value whatever the request sends (status Draft). With `Field()` it's editable on update |
 | `Lookup(OtherModel)` | A foreign key to another page; checked inside the tenant |
 | `ServerSet()` | Returned but never written from a request (no `Field()`); set it in an event |
 | `Restricted(name)`, `own_rows=True`, `scope_by=[ScopeBy(attr, claim)]`, `row_actions=[RowAction(id)]` | Field permissions; the last three are `@crud_page` arguments |
@@ -110,7 +117,7 @@ as `null` answers "is required"; left out or `0` answers "isn't a valid choice".
 ## Business rules: page events
 
 ```python
-from attritect import CrudPageEvents, CrudStore, Creating, Predicate, Updating, Validating
+from attritect import CrudPageEvents, CrudStore, Creating, Email, Predicate, Validating
 
 
 class ProductEvents(CrudPageEvents):
@@ -118,45 +125,36 @@ class ProductEvents(CrudPageEvents):
         self.store = store
 
     # Runs on create and update, after the marker checks. e.is_new tells which; e.id is the row's id on update.
+    # Use markers first (RequiredWhen, EmptyWhen, SetOnCreate, Unique(within=, when=)); events are for the rest.
     def on_validating(self, e: Validating) -> None:
         m: ProductModel = e.model
-        if m.kind is Kind.PHYSICAL and m.weight_kg is None:
-            e.add_error("weight_kg", "Weight is required for a physical product.")
-        if m.kind is Kind.DIGITAL and m.weight_kg is not None:
-            e.add_error("weight_kg", "A digital product has no weight.")
         # A rule that reads another page: e.id is already inside the caller's tenant, so its children are too.
         if not e.is_new and m.state is State.LISTED and self.store.count("Review", Predicate.eq("product_id", e.id)) == 0:
             e.add_error("state", "A product can't be listed until it has a review.")
-
-    # Set values the server decides (here: every new product starts as Draft, whatever the request says).
-    def on_creating(self, e: Creating) -> None:
-        e.model.state = State.DRAFT
 
 
 class ReviewEvents(CrudPageEvents):
     def __init__(self, store: CrudStore) -> None:
         self.store = store
 
-    # on_creating runs after the lookup check, so product_id is a row of the caller's tenant.
+    # A value the server decides from another row: on_creating runs after the lookup check, so product_id is a row
+    # of the caller's tenant. (A fixed value needs no event: SetOnCreate.)
     def on_creating(self, e: Creating) -> None:
         products = self.store.find("Product", Predicate.eq("id", e.model.product_id), take=1)
         digital = bool(products) and products[0]["kind"] is Kind.DIGITAL
         e.model.state = ReviewState.OPEN if digital else ReviewState.PENDING
-        self._one_per_email(e, None)
 
-    def on_updating(self, e: Updating) -> None:
-        self._one_per_email(e, e.id)
 
-    # Uniqueness with a condition (one open review per email per product), which Unique() can't say.
-    def _one_per_email(self, e: Creating | Updating, except_id: int | None) -> None:
-        where = Predicate.and_(
-            Predicate.eq("product_id", e.model.product_id),
-            Predicate.compare("email", "eq", e.model.email, ignore_case=True),
-            Predicate.in_("state", [ReviewState.OPEN, ReviewState.PENDING]),
-            None if except_id is None else Predicate.compare("id", "ne", except_id),
-        )
-        if self.store.count("Review", where) > 0:
-            e.add_error("email", "This email already has an open review.")
+@crud_page("reviews", entity=Review, title="Reviews")
+class ReviewModel:
+    id: int = 0
+    tenant_id: int | None = None
+    product_id: Annotated[int, Grid(), Search(), Field(), Required(), Lookup(ProductModel)] = 0
+    # one open review per email per product: no event needed
+    email: Annotated[str, Grid(), Search(), Field(), Required(), Email(),
+                     Unique(within="product_id", when=("state", "Open", "Pending"),
+                            message="This email already has an open review.")] = ""
+    state: Annotated[ReviewState, Grid(), Search(), Field()] = ReviewState.PENDING
 ```
 
 - `e.add_error(field, message)` in any "before" event (`on_validating`, `on_creating`, `on_updating`,
@@ -245,5 +243,7 @@ Service methods (`session.page("id")` or `session.page(Model)`): `list({"filters
 | CRUD022 | Remove `Field()` from `tenant_id` |
 | CRUD023 | A lookup's type differs from the target page's key type |
 | CRUD024 | Give the attribute a default value (`= None` for optional ones) |
+| CRUD025 | `RequiredWhen` / `EmptyWhen` / `Unique(within=, when=)` names a property that isn't on the page, or a value it can't hold |
+| CRUD026 | `SetOnCreate` has a value the property's type can't hold |
 
 `python -m attritect.check app.main:engine` runs the same checks without starting the server.

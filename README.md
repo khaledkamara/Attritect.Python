@@ -49,6 +49,26 @@ GET    /api/crud/pools/schema       GET  /api/crud/pools/lookup GET /api/crud/po
 GET    /api/crud/pools/unique       POST /api/crud/pools/5/restore    DELETE /api/crud/pools/5/purge
 ```
 
+## Rules across fields
+
+Three markers cover rules that otherwise need an event (they're new in the ports and not in the C# library yet):
+
+```python
+price: Annotated[float | None, Field(), RequiredWhen("access", "Paid"), EmptyWhen("access", "Free")] = None
+status: Annotated[Status, Field(), SetOnCreate(Status.DRAFT)] = Status.DRAFT      # new rows start as Draft
+email: Annotated[str, Field(), Unique(within="course_id", when=("state", "Pending", "Active"))] = ""
+```
+
+- `RequiredWhen(field, *values)` / `EmptyWhen(field, *values)`: required, or must be empty, while another property has
+  one of the values. Errors are keyed by this property and come back with the other rules in one 400.
+- `SetOnCreate(value)`: every new row gets the value, whatever the request sends. With `Field()` the property is still
+  editable on update; without it, it's server-set.
+- `Unique(within=..., when=(field, *values), message=...)`: unique per value of `within`, counting only rows (and
+  checking only rows) whose `field` has one of the values: one open enrollment per email per course.
+
+Each takes `message=`. A marker that names a missing property or a value its type can't hold fails at startup
+(CRUD025, CRUD026).
+
 ## Run it
 
 Needs Python 3.11 or later (tested on 3.11 and 3.13). No runtime dependencies: the engine, the SQLite store and the
@@ -57,13 +77,14 @@ HTTP server use only the standard library. pytest is the only test dependency.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[test]"
-pytest                                      # 64 tests; the engine tests run twice, on InMemoryStore and on SQLite
+pytest                                      # 83 tests; the engine tests run twice, on InMemoryStore and on SQLite
 attritect-check examples.pools.app:engine   # the startup checks on the sample pages, as a CI step
 python -m examples.pools.app                # the sample API on http://localhost:3000/api/crud/pools
 ```
 
 The sample server keeps its data in `pools.sqlite` (created on first run) and reads the caller from plain headers
-(demo only):
+(demo only). The demo sign-in ignores `X-Roles` unless you pass `trust_roles=True`, because the host role can enter
+any tenant:
 
 ```bash
 curl -H "X-User: khaled" -H "X-Permissions: crud:pools:*,crud:cities:view" -H "X-Tenants: 1" \
@@ -94,7 +115,7 @@ that returns one) and run it in CI.
 | `CrudPageEvents<TModel>` (`OnCreatingAsync`, `Cancel`, `AddError`, `AddFilter`) | `CrudPageEvents` (`on_creating`, `cancel`, `add_error`, `add_filter`, `accept_filter`) |
 | `ICrudBehavior<TModel>` | `engine.use(lambda operation, next: next())`, or a `CrudBehavior` with `around()` |
 | `PageSchema` | `service.schema()`, same sections (columns, search, fields, lookups, permissions, row actions, default sort) |
-| Roslyn analyzers CRUD001 to CRUD019 | The same checks with the same codes, run when a page is added; `attritect-check` runs them in CI |
+| Roslyn analyzers CRUD001 to CRUD019 | The same checks with the same codes, run when a page is added, plus CRUD025 and CRUD026 for the new markers; `attritect-check` runs them in CI |
 
 ## What differs from C#
 
@@ -142,7 +163,7 @@ src/attritect/http.py         the HTTP API: handle(), wsgi_app(), serve()
 src/attritect/check.py        attritect-check, the startup checks as a CI step
 ai/                           the AI kit for coding assistants
 examples/pools/               the City and Pool sample screens and server
-tests/                        64 pytest tests
+tests/                        83 pytest tests
 ```
 
 MIT, like Attritect.
